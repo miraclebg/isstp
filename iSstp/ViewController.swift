@@ -119,8 +119,9 @@ class ViewController: NSViewController, NSTableViewDelegate {
         let useExternal = ud.bool(forKey: "useExtSstpc")
         if useExternal {
             let path = (ud.string(forKey: "sstpcPath") ?? "").trimmingCharacters(in: .whitespaces)
-            guard path.hasPrefix("/") else {
-                status.stringValue = "The external sstpc path must be absolute."
+            guard path.hasPrefix("/"),
+                  path.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
+                status.stringValue = "The external sstpc path must be absolute, on a single line."
                 return
             }
             if let message = Helper.approveExternalSstpc(path) {

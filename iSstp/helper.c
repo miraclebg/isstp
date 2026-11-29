@@ -255,10 +255,21 @@ static const char *external_sstpc(void)
     if (f == NULL || fgets(path, sizeof(path), f) == NULL) {
         die(EXIT_INVALID, "%s", "cannot read " EXTERNAL_SSTPC_CONFIG);
     }
-    fclose(f);
     len = strlen(path);
     if (len > 0 && path[len - 1] == '\n') {
         path[--len] = '\0';
+    } else if (fgetc(f) != EOF) {
+        die(EXIT_INVALID, "%s", "path in " EXTERNAL_SSTPC_CONFIG " is too long");
+    }
+    /* exactly one line: what the administrator approved is what we run */
+    if (fgetc(f) != EOF) {
+        die(EXIT_INVALID, "%s", EXTERNAL_SSTPC_CONFIG " must contain exactly one line");
+    }
+    fclose(f);
+    for (size_t i = 0; i < len; ++i) {
+        if ((unsigned char)path[i] < 0x20 || path[i] == 0x7f) {
+            die(EXIT_INVALID, "%s", "path in " EXTERNAL_SSTPC_CONFIG " contains control characters");
+        }
     }
     return path;
 }

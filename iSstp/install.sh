@@ -35,6 +35,7 @@ case "${1:-install}" in
             exit 0
         fi
         case "$path" in
+            *[[:cntrl:]]*) echo "external sstpc path must not contain control characters" >&2; exit 1 ;;
             /*) ;;
             *) echo "external sstpc path must be absolute" >&2; exit 1 ;;
         esac

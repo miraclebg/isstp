@@ -68,6 +68,10 @@ enum Helper {
     /// Makes sure an administrator approved running `path` as root, asking
     /// for approval if needed. Returns nil on success, or an error message.
     static func approveExternalSstpc(_ path: String) -> String? {
+        guard path.hasPrefix("/"),
+              path.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
+            return "The external sstpc path must be absolute, on a single line."
+        }
         if approvedExternalSstpc == path { return nil }
 
         NSApp.activate(ignoringOtherApps: true)
