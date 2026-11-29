@@ -10,6 +10,8 @@ enum Helper {
     static let installDir = "/Library/PrivilegedHelperTools/iSstp"
     static let helperPath = installDir + "/helper"
     static let sstpcPath = installDir + "/sstpc"
+    /// Root-owned file holding the external sstpc an administrator approved.
+    static let externalConfigPath = installDir + "/external-sstpc"
 
     private static var resources: String { Bundle.main.resourcePath! }
 
@@ -29,17 +31,18 @@ enum Helper {
             && fm.contentsEqual(atPath: sstpcPath, andPath: resources + "/sstpc")
     }
 
-    /// Asks for an administrator password and runs install.sh as root.
-    /// Returns nil on success, or an error message.
+    /// Asks for an administrator password and runs install.sh as root with
+    /// the given arguments. Returns nil on success, or an error message.
     @discardableResult
-    static func install(uninstall: Bool = false) -> String? {
+    static func install(_ arguments: [String] = []) -> String? {
         let script = resources + "/install.sh"
         func appleScriptString(_ s: String) -> String {
             "\"" + s.replacingOccurrences(of: "\\", with: "\\\\")
                 .replacingOccurrences(of: "\"", with: "\\\"") + "\""
         }
-        let source = "do shell script \"/bin/sh \" & quoted form of \(appleScriptString(script))"
-            + (uninstall ? " & \" uninstall\"" : "")
+        let quoted = ([script] + arguments).map { "quoted form of \(appleScriptString($0))" }
+        let source = "do shell script \"/bin/sh \" & "
+            + quoted.joined(separator: " & \" \" & ")
             + " with administrator privileges"
 
         var error: NSDictionary?
@@ -51,6 +54,36 @@ enum Helper {
             return error[NSAppleScript.errorMessage] as? String ?? "Installation failed."
         }
         return nil
+    }
+
+    /// The external sstpc path an administrator approved, if any.
+    static var approvedExternalSstpc: String? {
+        guard let text = try? String(contentsOfFile: externalConfigPath, encoding: .utf8) else {
+            return nil
+        }
+        let path = text.trimmingCharacters(in: .newlines)
+        return path.isEmpty ? nil : path
+    }
+
+    /// Makes sure an administrator approved running `path` as root, asking
+    /// for approval if needed. Returns nil on success, or an error message.
+    static func approveExternalSstpc(_ path: String) -> String? {
+        if approvedExternalSstpc == path { return nil }
+
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Allow iSstp to run \(path) as root?"
+        alert.informativeText = """
+            The external sstpc runs with root privileges. Approve it only if \
+            you trust this binary and every library it loads. You will be \
+            asked for an administrator password.
+            """
+        alert.addButton(withTitle: "Approve")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            return "The external sstpc was not approved."
+        }
+        return install(["set-external", path])
     }
 
     /// Installs the helper if needed, explaining why first. Returns true when
@@ -88,14 +121,14 @@ enum Helper {
     /// with each chunk of output, `exit` once with the exit status.
     static func connect(account: Account,
                         password: String,
-                        externalSstpc: String?,
+                        useExternalSstpc: Bool,
                         output: @escaping (String) -> Void,
                         exit: @escaping (Int32) -> Void) throws -> Process {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: helperPath)
         task.arguments = [
             "start",
-            externalSstpc ?? "bundled",
+            useExternalSstpc ? "external" : "bundled",
             account.skipsCertWarning ? "1" : "0",
             account.user,
             account.server,
@@ -108,7 +141,8 @@ enum Helper {
         task.standardError = out
 
         try task.run()
-        // The password goes over a pipe so it never appears in argv.
+        // The password goes over a pipe so it is not in the helper's argv.
+        // (sstpc itself only accepts --password and scrubs it right after parsing.)
         // If the helper already exited (e.g. rejected an option) the write
         // fails with EPIPE; its error message still arrives on `out`.
         try? input.fileHandleForWriting.write(contentsOf: Data((password + "\n").utf8))

@@ -7,18 +7,21 @@
  *
  *   - no shell is involved: sstpc is started with execve() and a fixed,
  *     minimal environment;
- *   - only the bundled sstpc, or an external one that is owned by root and
- *     not writable by anyone else (file and every parent directory), may be
- *     executed;
+ *   - the caller cannot name the program to run: it picks either the
+ *     bundled sstpc or the external one an administrator configured in a
+ *     root-owned file (install.sh set-external). Either must be owned by
+ *     root and not writable by anyone else (file and every parent directory);
  *   - pppd runs as root and its options can load plugins and run commands,
  *     so only an allowlist of harmless pppd options is accepted;
  *   - sstpc writes the password unescaped into a pppd options file, so
  *     quotes, backslashes and control characters are rejected;
- *   - the password is read from stdin so it never appears in this
- *     process's argv.
+ *   - the password is read from stdin, not from this process's argv. sstpc
+ *     1.0.20 only accepts it as --password; sstpc overwrites that argument
+ *     right after parsing, so it is visible in its argv only briefly at
+ *     startup.
  *
  * Usage:
- *   helper start <sstpc|bundled> <cert-warn:0|1> <user> <server> [pppd-option ...]
+ *   helper start <bundled|external> <cert-warn:0|1> <user> <server> [pppd-option ...]
  *        (password on stdin)
  *   helper check ...same as start...   validate and print, without root
  *   helper stop
@@ -40,7 +43,13 @@
 #endif
 
 #define HELPER_VERSION "2"
+#ifndef BUNDLED_SSTPC
 #define BUNDLED_SSTPC HELPER_DIR "/sstpc"
+#endif
+/* Root-owned file holding the administrator-approved external sstpc path. */
+#ifndef EXTERNAL_SSTPC_CONFIG
+#define EXTERNAL_SSTPC_CONFIG HELPER_DIR "/external-sstpc"
+#endif
 #define CA_BUNDLE "/etc/ssl/cert.pem"
 
 #define EXIT_USAGE 64
@@ -125,7 +134,7 @@ static const struct pppd_option allowed_options[] = {
     { "remotename", ARG_WORD },
 };
 
-static void die(int code, const char *fmt, const char *arg)
+__attribute__((noreturn)) static void die(int code, const char *fmt, const char *arg)
 {
     fflush(stdout);
     fprintf(stderr, "iSstp helper: ");
@@ -231,6 +240,29 @@ static int trusted_executable(const char *path, char resolved[PATH_MAX])
     return 0;
 }
 
+/* Reads the external sstpc path from the root-owned config file. */
+static const char *external_sstpc(void)
+{
+    static char path[PATH_MAX];
+    FILE *f;
+    size_t len;
+
+    if (!secure_node(EXTERNAL_SSTPC_CONFIG, 1)) {
+        die(EXIT_INVALID, "%s",
+            "no external sstpc has been approved by an administrator (" EXTERNAL_SSTPC_CONFIG ")");
+    }
+    f = fopen(EXTERNAL_SSTPC_CONFIG, "r");
+    if (f == NULL || fgets(path, sizeof(path), f) == NULL) {
+        die(EXIT_INVALID, "%s", "cannot read " EXTERNAL_SSTPC_CONFIG);
+    }
+    fclose(f);
+    len = strlen(path);
+    if (len > 0 && path[len - 1] == '\n') {
+        path[--len] = '\0';
+    }
+    return path;
+}
+
 static const struct pppd_option *find_option(const char *name)
 {
     size_t i;
@@ -292,16 +324,21 @@ static int cmd_start(int argc, char *argv[], int check_only)
     int i;
 
     if (argc < 6) {
-        die(EXIT_USAGE, "%s", "usage: helper start <sstpc|bundled> <0|1> <user> <server> [pppd-option ...]");
+        die(EXIT_USAGE, "%s", "usage: helper start <bundled|external> <0|1> <user> <server> [pppd-option ...]");
     }
 
-    const char *sstpc_arg = argv[2];
+    const char *which = argv[2];
+    const char *sstpc_arg;
     const char *cert_warn = argv[3];
     const char *user = argv[4];
     const char *server = argv[5];
 
-    if (strcmp(sstpc_arg, "bundled") == 0) {
+    if (strcmp(which, "bundled") == 0) {
         sstpc_arg = BUNDLED_SSTPC;
+    } else if (strcmp(which, "external") == 0) {
+        sstpc_arg = external_sstpc();
+    } else {
+        die(EXIT_USAGE, "%s", "sstpc must be 'bundled' or 'external'");
     }
     if (!trusted_executable(sstpc_arg, sstpc)) {
         die(EXIT_INVALID,

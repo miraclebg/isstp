@@ -116,7 +116,18 @@ class ViewController: NSViewController, NSTableViewDelegate {
         }
 
         let account = accounts[arrayController.selectionIndex]
-        let external = ud.bool(forKey: "useExtSstpc") ? ud.string(forKey: "sstpcPath") : nil
+        let useExternal = ud.bool(forKey: "useExtSstpc")
+        if useExternal {
+            let path = (ud.string(forKey: "sstpcPath") ?? "").trimmingCharacters(in: .whitespaces)
+            guard path.hasPrefix("/") else {
+                status.stringValue = "The external sstpc path must be absolute."
+                return
+            }
+            if let message = Helper.approveExternalSstpc(path) {
+                status.stringValue = message
+                return
+            }
+        }
 
         status.stringValue = "Trying to connect to \(account.server)..."
         connectionOutput = ""
@@ -125,7 +136,7 @@ class ViewController: NSViewController, NSTableViewDelegate {
             connection = try Helper.connect(
                 account: account,
                 password: account.pass,
-                externalSstpc: external,
+                useExternalSstpc: useExternal,
                 output: { [weak self] text in
                     print(text, terminator: "")
                     self?.connectionOutput += text

@@ -48,9 +48,14 @@ error in the status line. The full list is in [`iSstp/helper.c`](iSstp/helper.c)
 ### External sstpc
 
 The **Use external sstpc** option in the main window runs a different `sstpc` instead of the bundled
-one. Because the helper runs it as root, the helper refuses the file unless it and every directory
-above it are owned by root and not writable by anyone else. That rules out Homebrew's
-`/opt/homebrew/sbin/sstpc`.
+one. The helper runs it as root, so two safeguards apply:
+
+- The path has to be approved by an administrator. On the first connect with a new path, iSSTP asks
+  for an admin password and records the path in the root-owned
+  `/Library/PrivilegedHelperTools/iSstp/external-sstpc`. The helper reads the path only from there,
+  never from the app. Otherwise any user could make it run any program.
+- The binary and every directory above it must be owned by root and not writable by anyone else.
+  That rules out Homebrew's `/opt/homebrew/sbin/sstpc`.
 
 Don't work around this by copying Homebrew's binary to a root-owned directory. It loads OpenSSL
 and libevent from `/opt/homebrew`, which your user account can modify, and they would then run
@@ -97,6 +102,10 @@ tests/account_test.sh   # account archiving and migration from 1.x
 - `helper` (C) is installed setuid root. The app runs `helper start` with the account's settings
   and sends the password on stdin. The helper checks every argument and then `execve`s `sstpc`
   with a clean environment. No shell is involved.
+- Any local user account on the Mac can start or stop a connection through the helper, as with
+  iSSTP 1.x.
+- sstpc 1.0.20 only accepts the password as a `--password` argument. sstpc overwrites it right
+  after startup, but other local users can see it in the process list during that brief window.
 - `sstpc` sets up the SSTP tunnel and starts the system `/usr/sbin/pppd`.
 
 ## CHANGELOG

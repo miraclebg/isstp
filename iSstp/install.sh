@@ -20,11 +20,35 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
-if [ "${1:-install}" = "uninstall" ]; then
-    rm -rf "$DEST"
-    echo "Removed $DEST"
-    exit 0
-fi
+case "${1:-install}" in
+    uninstall)
+        rm -rf "$DEST"
+        echo "Removed $DEST"
+        exit 0
+        ;;
+    set-external)
+        # Records the external sstpc an administrator approved. The helper
+        # still checks at connect time that the binary is root-owned.
+        path=${2:-}
+        if [ -z "$path" ]; then
+            rm -f "$DEST/external-sstpc"
+            exit 0
+        fi
+        case "$path" in
+            /*) ;;
+            *) echo "external sstpc path must be absolute" >&2; exit 1 ;;
+        esac
+        install -d -o root -g wheel -m 0755 "$DEST"
+        tmp=$(mktemp "$DEST/.external-sstpc.XXXXXX")
+        printf '%s\n' "$path" > "$tmp"
+        chown root:wheel "$tmp"
+        chmod 0644 "$tmp"
+        mv -f "$tmp" "$DEST/external-sstpc"
+        exit 0
+        ;;
+    install) ;;
+    *) echo "usage: install.sh [install|uninstall|set-external <path>]" >&2; exit 2 ;;
+esac
 
 install -d -o root -g wheel -m 0755 "$DEST"
 install -o root -g wheel -m 0755 "$SRC/sstpc" "$DEST/sstpc"
