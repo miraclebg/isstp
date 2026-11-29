@@ -114,6 +114,10 @@ class ViewController: NSViewController, NSTableViewDelegate {
             status.stringValue = "The helper is not installed."
             return
         }
+        guard Helper.currentUserMayConnect else {
+            status.stringValue = "Only administrators can connect. Ask an administrator to make your account an admin."
+            return
+        }
 
         let account = accounts[arrayController.selectionIndex]
         let useExternal = ud.bool(forKey: "useExtSstpc")

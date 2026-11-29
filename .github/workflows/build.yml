@@ -13,7 +13,7 @@ jobs:
   build:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Tools
         run: |
@@ -27,7 +27,7 @@ jobs:
         run: tests/account_test.sh
 
       - name: Cache sstpc build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             iSstp/sstp-client/.build/downloads
@@ -44,7 +44,7 @@ jobs:
           codesign --verify --deep --strict "$app"
           ditto -c -k --keepParent "$app" iSstp.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: iSstp
           path: iSstp.zip

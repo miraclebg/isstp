@@ -17,14 +17,19 @@ enum Helper {
 
     // MARK: Installation
 
+    /// gid of the macOS "admin" group, which alone may run the helper.
+    private static let adminGroupID = 80
+
     /// True when the installed helper and sstpc are exactly the ones bundled
-    /// with this version of the app and the helper is setuid root.
+    /// with this version of the app, and the helper is setuid root and
+    /// executable only by the admin group (root:admin 4750).
     static var isInstalled: Bool {
         let fm = FileManager.default
         guard let attrs = try? fm.attributesOfItem(atPath: helperPath),
               (attrs[.ownerAccountID] as? NSNumber)?.intValue == 0,
+              (attrs[.groupOwnerAccountID] as? NSNumber)?.intValue == adminGroupID,
               let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue,
-              perms & 0o4000 != 0 else {
+              perms & 0o7777 == 0o4750 else {
             return false
         }
         return fm.contentsEqual(atPath: helperPath, andPath: resources + "/helper")
@@ -54,6 +59,11 @@ enum Helper {
             return error[NSAppleScript.errorMessage] as? String ?? "Installation failed."
         }
         return nil
+    }
+
+    /// Whether the current user may run the installed helper (admin group).
+    static var currentUserMayConnect: Bool {
+        access(helperPath, X_OK) == 0
     }
 
     /// The external sstpc path an administrator approved, if any.

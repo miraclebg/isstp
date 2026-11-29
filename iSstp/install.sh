@@ -53,7 +53,9 @@ esac
 
 install -d -o root -g wheel -m 0755 "$DEST"
 install -o root -g wheel -m 0755 "$SRC/sstpc" "$DEST/sstpc"
-install -o root -g wheel -m 4755 "$SRC/helper" "$DEST/helper"
+# Only members of the admin group may run the helper: starting a VPN
+# changes routing and DNS, which macOS also reserves for administrators.
+install -o root -g admin -m 4750 "$SRC/helper" "$DEST/helper"
 
 # pppd refuses to start when its global options file is missing.
 if [ ! -e /etc/ppp/options ]; then

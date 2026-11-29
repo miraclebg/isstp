@@ -104,8 +104,9 @@ tests/account_test.sh   # account archiving and migration from 1.x
 - `helper` (C) is installed setuid root. The app runs `helper start` with the account's settings
   and sends the password on stdin. The helper checks every argument and then `execve`s `sstpc`
   with a clean environment. No shell is involved.
-- Any local user account on the Mac can start or stop a connection through the helper, as with
-  iSSTP 1.x.
+- Only members of the `admin` group can run the helper (`root:admin`, mode 4750). Starting a VPN
+  changes routing and DNS, which macOS also reserves for administrators. Standard accounts can't
+  connect. In 1.x any account could.
 - sstpc 1.0.20 only accepts the password as a `--password` argument. sstpc overwrites it right
   after startup, but other local users can see it in the process list during that brief window.
 - `sstpc` sets up the SSTP tunnel and starts the system `/usr/sbin/pppd`.
@@ -132,6 +133,7 @@ Report issues and send pull requests to [miraclebg/isstp](https://github.com/mir
   trusted `sstpc` and only allows safe pppd options. It is installed outside the app bundle.
 - Passwords move from user defaults (plain text) to the Keychain on first launch.
 - Server certificates are verified against the macOS root store; new connections verify by default.
+- Only administrators can connect (the helper is `root:admin` 4750).
 - Creates `/etc/ppp/options` when missing, so pppd starts on a clean system.
 - Better status: detects any `ppp*` interface and shows helper and sstpc errors.
 - GitHub Actions build with tests and a downloadable universal app.
