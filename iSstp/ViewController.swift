@@ -7,8 +7,6 @@
 //
 
 import Cocoa
-import AppKit
-import Foundation
 
 class ViewController: NSViewController, NSTableViewDelegate {
 
@@ -20,157 +18,202 @@ class ViewController: NSViewController, NSTableViewDelegate {
     @IBOutlet weak var connectBtn: NSButton!
 
     @objc dynamic var accounts: [Account] = []
-    let ud = UserDefaults.standard
-    var statusTimer: Timer?
+    private let ud = UserDefaults.standard
+    private var statusTimer: Timer?
+    private var connection: Process?
+    private var connectionOutput = ""
+    private var stopRequested = false
+    /// Accounts whose Keychain item exists, to clean up after deletions.
+    private var savedAccountIDs = Set<String>()
 
     override func viewDidLoad() {
         super.viewDidLoad()
         status.stringValue = "Not Connected!"
-        if let data = ud.object(forKey: "accounts") as? Data {
-            let unarc = NSKeyedUnarchiver(forReadingWith: data)
-            accounts = unarc.decodeObject(forKey: "root") as! [Account]
-        }
+        loadAccounts()
 
         tableView.delegate = self
-        NotificationCenter.default.addObserver(self, selector: #selector(ViewController.stop(_:)), name: NSNotification.Name(rawValue: "All Stop"), object: nil)
-
-        let notif: Notification = Notification(name: Notification.Name(rawValue: "init"), object:self)
-        tableViewSelectionDidChange(notif)
+        NotificationCenter.default.addObserver(self, selector: #selector(stop(_:)),
+                                               name: Notification.Name("All Stop"), object: nil)
+        updateButtons()
     }
 
-    @objc func sstpStatus() {
-        let result: String = runCommand("/sbin/ifconfig ppp0 | grep 'inet' | awk '{ print $2}'")
+    // MARK: Persistence
 
-        if result.range(of: "ppp0") == nil && result.count != 0 {
-            status.stringValue = "Connected to server, your ip is: " + result
+    private func loadAccounts() {
+        guard let data = ud.data(forKey: "accounts") else { return }
+        do {
+            let decoded = try NSKeyedUnarchiver.unarchivedObject(
+                ofClasses: [NSArray.self, Account.self], from: data) as? [Account]
+            accounts = decoded ?? []
+        } catch {
+            NSLog("iSstp: could not read saved accounts: \(error)")
+            return
+        }
+
+        var migrated = false
+        for account in accounts {
+            if let legacy = account.legacyPassword {
+                // 1.x stored passwords in UserDefaults; move them to the Keychain.
+                account.pass = legacy
+                migrated = true
+            } else {
+                account.pass = Keychain.password(for: account.id) ?? ""
+                savedAccountIDs.insert(account.id)
+            }
+        }
+        if migrated {
+            saveConfig(self)
+        }
+    }
+
+    @IBAction func saveConfig(_ sender: AnyObject) {
+        view.window?.makeFirstResponder(nil) // commit an edit in progress
+
+        var failures: [String] = []
+        for account in accounts {
+            do {
+                try Keychain.setPassword(account.pass, for: account.id, label: account.display)
+                account.clearLegacyPassword()
+            } catch {
+                failures.append("\(account.display): \(error)")
+            }
+        }
+
+        let currentIDs = Set(accounts.map(\.id))
+        for removed in savedAccountIDs.subtracting(currentIDs) {
+            Keychain.deletePassword(for: removed)
+        }
+        savedAccountIDs = currentIDs
+
+        // Keep the legacy plain-text archive if any password could not be
+        // moved, so nothing is lost.
+        guard failures.isEmpty else {
+            showError("Some passwords could not be saved to the Keychain",
+                      failures.joined(separator: "\n"))
+            return
+        }
+        do {
+            let data = try NSKeyedArchiver.archivedData(withRootObject: accounts,
+                                                        requiringSecureCoding: true)
+            ud.set(data, forKey: "accounts")
+        } catch {
+            showError("Could not save accounts", "\(error)")
+        }
+    }
+
+    // MARK: Connection
+
+    @IBAction func connect(_ sender: AnyObject) {
+        guard arrayController.selectionIndexes.count == 1 else { return }
+        if let connection = connection, connection.isRunning {
+            status.stringValue = "Already connected or connecting. Disconnect first."
+            return
+        }
+        view.window?.makeFirstResponder(nil)
+        guard Helper.ensureInstalled() else {
+            status.stringValue = "The helper is not installed."
+            return
+        }
+
+        let account = accounts[arrayController.selectionIndex]
+        let external = ud.bool(forKey: "useExtSstpc") ? ud.string(forKey: "sstpcPath") : nil
+
+        status.stringValue = "Trying to connect to \(account.server)..."
+        connectionOutput = ""
+        stopRequested = false
+        do {
+            connection = try Helper.connect(
+                account: account,
+                password: account.pass,
+                externalSstpc: external,
+                output: { [weak self] text in
+                    print(text, terminator: "")
+                    self?.connectionOutput += text
+                },
+                exit: { [weak self] code in
+                    self?.connectionEnded(code: code)
+                })
+        } catch {
+            status.stringValue = "Could not start the helper: \(error.localizedDescription)"
+            return
+        }
+
+        statusTimer?.invalidate()
+        statusTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            self?.refreshStatus()
+        }
+    }
+
+    private func refreshStatus() {
+        if let ip = Helper.tunnelAddress() {
+            status.stringValue = "Connected to server, your IP is: \(ip)"
+        } else if connection?.isRunning != true {
+            status.stringValue = "Not Connected!"
+        }
+    }
+
+    private func connectionEnded(code: Int32) {
+        connection = nil
+        statusTimer?.invalidate()
+        statusTimer = nil
+
+        let output = connectionOutput
+        if stopRequested {
+            status.stringValue = "Not Connected!"
+        } else if output.contains("server certificate failed") {
+            status.stringValue = "Verification of the server certificate failed. If the server uses a "
+                + "self-signed certificate, enable \"Skipping certificate checks\" in the advanced options."
+        } else if let line = output.split(separator: "\n").last(where: { $0.hasPrefix("iSstp helper:") }) {
+            status.stringValue = line.replacingOccurrences(of: "iSstp helper: ", with: "")
+        } else if code != 0 {
+            let last = output.split(separator: "\n").last.map(String.init) ?? "exit code \(code)"
+            status.stringValue = "Connection failed: \(last)"
         } else {
             status.stringValue = "Not Connected!"
         }
     }
 
-    @IBAction func saveConfig(_ sender: AnyObject) {
-        ud.set(NSKeyedArchiver.archivedData(withRootObject: accounts), forKey: "accounts")
-        ud.synchronize()
-    }
-
-    @IBAction func connect(_ sender: AnyObject) {
-        let ac = accounts[arrayController.selectionIndex]
-
-        let qualityOfServiceClass = DispatchQoS.QoSClass.background
-        let backgroundQueue = DispatchQueue.global(qos: qualityOfServiceClass)
-
-        status.stringValue = "Try to connect " + ac.server + "..."
-
-        backgroundQueue.async(execute: {
-            let task = Process()
-            let base = Bundle.main.resourcePath
-
-            task.launchPath = base! + "/helper"
-
-            var sstpcPath = base! + "/sstpc"
-            if self.ud.bool(forKey: "useExtSstpc") {
-                sstpcPath = self.ud.string(forKey: "sstpcPath")!
-            }
-
-            task.arguments = [
-                "start",
-                sstpcPath + " " + ac.doesSkipCertWarn!,
-                ac.user,
-                "'" + ac.pass.replacingOccurrences(of: "'", with: "'\"'\"'") + "'",
-                ac.server,
-                ac.option!
-            ]
-
-            let pipe = Pipe()
-            task.standardOutput = pipe
-            task.launch()
-
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let output: String = NSString(data: data, encoding: String.Encoding.utf8.rawValue)! as String
-
-            if output.range(of: "server certificate failed") != nil {
-                if (self.statusTimer != nil)
-                {
-                    self.statusTimer?.invalidate()
-                    self.statusTimer = nil
-                }
-
-                self.status.stringValue = "Verification of server certificate failed"
-            }
-
-            print(output, terminator: "")
-        })
-        self.statusTimer = Timer.scheduledTimer(timeInterval: 5, target: self, selector: #selector(ViewController.sstpStatus), userInfo: nil, repeats: true)
-    }
-
     @IBAction func stop(_ sender: AnyObject) {
-        if (self.statusTimer != nil)
-        {
-            self.statusTimer?.invalidate()
-            self.statusTimer = nil
+        stopRequested = true
+        statusTimer?.invalidate()
+        statusTimer = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            Helper.disconnect()
         }
-
-        let qualityOfServiceClass = DispatchQoS.QoSClass.background
-        let backgroundQueue = DispatchQueue.global(qos: qualityOfServiceClass)
-
-        backgroundQueue.async(execute: {
-            let task = Process()
-            let base = Bundle.main.resourcePath
-
-            task.launchPath = base! + "/helper"
-
-            task.arguments = ["stop"]
-
-            let pipe = Pipe()
-            task.standardOutput = pipe
-            task.launch()
-
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let output: String = NSString(data: data, encoding: String.Encoding.utf8.rawValue)! as String
-
-            print(output, terminator: "")
-        })
         status.stringValue = "Not Connected!"
     }
 
-    func runCommand(_ cmd: String) -> String {
-        let task = Process()
-
-        task.launchPath = "/bin/sh"
-        task.arguments = ["-c", cmd]
-
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.launch()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        let output: String = NSString(data: data, encoding: String.Encoding.utf8.rawValue)! as String
-        return output
-    }
+    // MARK: Table
 
     @IBAction func deleteBtnPressed(_ sender: AnyObject) {
-        arrayController.remove(sender);
-        let notif: Notification = Notification(name: Notification.Name(rawValue: "delete"), object:self)
-        tableViewSelectionDidChange(notif)
+        arrayController.remove(sender)
+        updateButtons()
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        if (arrayController.selectionIndexes.count != 1) {
-            connectBtn.isEnabled = false
-            editBtn.isEnabled = false
-            deleteBtn.isEnabled = false
-            return
-        }
-        connectBtn.isEnabled = true
-        editBtn.isEnabled = true
-        deleteBtn.isEnabled = true
+        updateButtons()
     }
 
-    override func prepare(for segue: NSStoryboardSegue, sender: Any!) {
-        if (segue.identifier == "Advanced Options") {
-            let optionViewController = segue.destinationController as! OptionViewController
+    private func updateButtons() {
+        let single = arrayController.selectionIndexes.count == 1
+        connectBtn.isEnabled = single
+        editBtn.isEnabled = single
+        deleteBtn.isEnabled = single
+    }
 
-            optionViewController.account = accounts[arrayController.selectionIndex]
-            optionViewController.superViewController = self
+    override func prepare(for segue: NSStoryboardSegue, sender: Any?) {
+        if segue.identifier == "Advanced Options",
+           let options = segue.destinationController as? OptionViewController {
+            options.account = accounts[arrayController.selectionIndex]
+            options.superViewController = self
         }
+    }
+
+    private func showError(_ message: String, _ info: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = message
+        alert.informativeText = info
+        alert.runModal()
     }
 }

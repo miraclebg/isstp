@@ -70,3 +70,6 @@ iSstp/sstp-client/arm64
 iSstp/sstp-client/out
 sstpc
 
+
+# sstpc build tree
+iSstp/sstp-client/.build/

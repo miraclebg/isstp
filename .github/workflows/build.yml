@@ -1,0 +1,50 @@
+name: build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          command -v pkg-config || brew install pkgconf
+          xcodebuild -version
+
+      - name: Helper tests
+        run: tests/helper_test.sh
+
+      - name: Account tests
+        run: tests/account_test.sh
+
+      - name: Cache sstpc build
+        uses: actions/cache@v4
+        with:
+          path: |
+            iSstp/sstp-client/.build/downloads
+            iSstp/sstp-client/.build/stamp
+            iSstp/sstpc
+          key: sstpc-${{ runner.os }}-${{ hashFiles('iSstp/sstp-client/build.sh') }}
+
+      - name: Build app (universal)
+        run: |
+          xcodebuild -project iSstp.xcodeproj -scheme iSstp -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath build build
+          app=build/Build/Products/Release/iSstp.app
+          lipo -info "$app/Contents/MacOS/iSstp" "$app/Contents/Resources/helper" "$app/Contents/Resources/sstpc"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" iSstp.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iSstp
+          path: iSstp.zip
