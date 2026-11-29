@@ -1,5 +1,7 @@
 # iSSTP
 
+[![build](https://github.com/miraclebg/isstp/actions/workflows/build.yml/badge.svg)](https://github.com/miraclebg/isstp/actions/workflows/build.yml)
+
 ----
 
 A menu bar GUI for [sstp-client](https://gitlab.com/sstp-project/sstp-client) on macOS: connect to
@@ -107,6 +109,15 @@ tests/account_test.sh   # account archiving and migration from 1.x
 - sstpc 1.0.20 only accepts the password as a `--password` argument. sstpc overwrites it right
   after startup, but other local users can see it in the process list during that brief window.
 - `sstpc` sets up the SSTP tunnel and starts the system `/usr/sbin/pppd`.
+
+## Maintainers
+
+- **Martin Kovachev** <miracle@nimasystems.com>: primary maintainer since v2.0
+  ([miraclebg/isstp](https://github.com/miraclebg/isstp))
+- Zheng Shao ([axot](https://github.com/axot)): original author, v1.0–v1.4. The upstream
+  repository is archived; development continues here.
+
+Report issues and send pull requests to [miraclebg/isstp](https://github.com/miraclebg/isstp).
 
 ## CHANGELOG
 
