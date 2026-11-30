@@ -8,65 +8,80 @@
 
 import Foundation
 
+/// A saved VPN connection. Everything except the password is archived into
+/// UserDefaults; the password lives in the Keychain, keyed by `id`.
 @objc(Account)
-class Account: NSObject, NSCoding {
+class Account: NSObject, NSSecureCoding {
+    static let supportsSecureCoding = true
+
+    static let certWarnFlag = "--cert-warn"
+    static let defaultOptions = "usepeerdns require-mschap-v2 refuse-eap noauth noipdefault defaultroute"
+
+    /// Stable identifier used as the Keychain account name.
+    @objc dynamic var id: String = UUID().uuidString
+
     @objc dynamic var display: String = "Display"
     @objc dynamic var user: String = "Username"
-    @objc dynamic var pass: String = "Password"
     @objc dynamic var server: String = "Server Name"
 
-    @objc dynamic var doesSkipCertWarn: String?
-    @objc dynamic var doesSkipCertWarnDefault: String = "--cert-warn"
+    /// Bound to the password column. Never archived; see `Keychain`.
+    @objc dynamic var pass: String = ""
 
+    /// Password found in an archive written by iSstp 1.x, which stored it in
+    /// plain text. Moved to the Keychain on first load and then cleared.
+    private(set) var legacyPassword: String?
+
+    /// "--cert-warn" to ignore certificate errors, "" to verify. Kept as a
+    /// string so archives written by earlier versions still decode.
+    @objc dynamic var doesSkipCertWarn: String?
+
+    /// pppd options, separated by whitespace.
     @objc dynamic var option: String?
-    @objc dynamic var defaultOption: String = "usepeerdns require-mschap-v2 refuse-eap noauth noipdefault defaultroute"
+
+    var skipsCertWarning: Bool {
+        get { !(doesSkipCertWarn ?? "").isEmpty }
+        set { doesSkipCertWarn = newValue ? Account.certWarnFlag : "" }
+    }
+
+    var pppdOptions: [String] {
+        (option ?? "").split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    }
 
     override init() {
-        doesSkipCertWarn = doesSkipCertWarnDefault
-        option = defaultOption
+        // New accounts verify the server certificate against the macOS root
+        // certificates. Servers with self-signed certificates need
+        // "Skipping certificate checks" in the advanced options.
+        doesSkipCertWarn = ""
+        option = Account.defaultOptions
+        super.init()
     }
 
-    required init(coder aDecoder: NSCoder) {
-        if let ret = aDecoder.decodeObject(forKey: "display") as? String {
-            self.display = ret
+    required init?(coder: NSCoder) {
+        func string(_ key: String) -> String? {
+            coder.decodeObject(of: NSString.self, forKey: key) as String?
         }
 
-        if let ret = aDecoder.decodeObject(forKey: "user") as? String {
-            self.user = ret
-        }
-
-        if let ret = aDecoder.decodeObject(forKey: "pass") as? String {
-            self.pass = ret
-        }
-
-        if let ret = aDecoder.decodeObject(forKey: "server") as? String {
-            self.server = ret
-        }
-
-        if let ret = aDecoder.decodeObject(forKey: "doesSkipCertWarn") as? String {
-            self.doesSkipCertWarn = ret
-        } else {
-            self.doesSkipCertWarn = doesSkipCertWarnDefault
-        }
-
-        if let ret = aDecoder.decodeObject(forKey: "option") as? String {
-            self.option = ret
-        } else {
-            self.option = defaultOption
-        }
+        super.init()
+        id = string("id") ?? UUID().uuidString
+        display = string("display") ?? display
+        user = string("user") ?? user
+        server = string("server") ?? server
+        legacyPassword = string("pass")
+        // Archives written by 1.x always contain this key, defaulting to on.
+        doesSkipCertWarn = string("doesSkipCertWarn") ?? Account.certWarnFlag
+        option = string("option") ?? Account.defaultOptions
     }
 
-    func encode(with aCoder: NSCoder) {
-        aCoder.encode(self.display, forKey: "display")
+    func encode(with coder: NSCoder) {
+        coder.encode(id, forKey: "id")
+        coder.encode(display, forKey: "display")
+        coder.encode(user, forKey: "user")
+        coder.encode(server, forKey: "server")
+        coder.encode(doesSkipCertWarn, forKey: "doesSkipCertWarn")
+        coder.encode(option, forKey: "option")
+    }
 
-        aCoder.encode(self.user, forKey: "user")
-
-        aCoder.encode(self.pass, forKey: "pass")
-
-        aCoder.encode(self.server, forKey: "server")
-
-        aCoder.encode(self.doesSkipCertWarn, forKey: "doesSkipCertWarn")
-
-        aCoder.encode(self.option, forKey: "option")
+    func clearLegacyPassword() {
+        legacyPassword = nil
     }
 }
