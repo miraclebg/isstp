@@ -42,9 +42,18 @@ jobs:
           app=build/Build/Products/Release/iSstp.app
           lipo -info "$app/Contents/MacOS/iSstp" "$app/Contents/Resources/helper" "$app/Contents/Resources/sstpc"
           codesign --verify --deep --strict "$app"
-          ditto -c -k --keepParent "$app" iSstp.zip
+
+      - name: Package DMG
+        run: scripts/make-dmg.sh build/Build/Products/Release/iSstp.app "dist/iSstp-${GITHUB_SHA::7}.dmg"
+
+      - name: Check release notes for this version
+        run: |
+          version=$(xcodebuild -project iSstp.xcodeproj -target iSstp -configuration Release -showBuildSettings \
+            | awk '$1 == "MARKETING_VERSION" { print $3 }')
+          scripts/changelog.sh "$version" > /dev/null \
+            || echo "::warning::CHANGELOG.md has no section for $version yet; add one before tagging v$version"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: iSstp
-          path: iSstp.zip
+          name: iSstp-dmg
+          path: dist/

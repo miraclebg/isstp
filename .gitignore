@@ -73,3 +73,4 @@ sstpc
 
 # sstpc build tree
 iSstp/sstp-client/.build/
+dist/
