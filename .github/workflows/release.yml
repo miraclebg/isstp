@@ -1,0 +1,127 @@
+name: release
+
+# Push a tag like v2.0.1 to publish a release with the DMG attached and the
+# matching CHANGELOG.md section as its description. Running the workflow
+# manually creates a draft release instead (to test the pipeline).
+
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tools
+        run: |
+          command -v pkg-config || brew install pkgconf
+          xcodebuild -version
+
+      - name: Version and release notes
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          project=$(xcodebuild -project iSstp.xcodeproj -target iSstp -configuration Release -showBuildSettings \
+            | awk '$1 == "MARKETING_VERSION" { print $3 }')
+          if [ "$EVENT" = push ]; then
+            version=${REF_NAME#v}
+            if [ "$version" != "$project" ]; then
+              echo "::error::Tag $REF_NAME does not match MARKETING_VERSION $project in the Xcode project"
+              exit 1
+            fi
+            tag=$REF_NAME
+            draft=false
+          else
+            version=$project
+            # drafts get their own tag so they never collide with the real release
+            tag="v$version-draft.$RUN_NUMBER"
+            draft=true
+          fi
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version '$version' is not x.y.z"
+            exit 1
+          fi
+          scripts/changelog.sh "$version" > release-notes.md
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "draft=$draft"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Helper tests
+        run: tests/helper_test.sh
+
+      - name: Account tests
+        run: tests/account_test.sh
+
+      - name: Cache sstpc build
+        uses: actions/cache@v6
+        with:
+          path: |
+            iSstp/sstp-client/.build/downloads
+            iSstp/sstp-client/.build/stamp
+            iSstp/sstpc
+          key: sstpc-${{ runner.os }}-${{ hashFiles('iSstp/sstp-client/build.sh') }}
+
+      - name: Build app (universal)
+        run: |
+          xcodebuild -project iSstp.xcodeproj -scheme iSstp -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath build build
+          app=build/Build/Products/Release/iSstp.app
+          lipo -info "$app/Contents/MacOS/iSstp" "$app/Contents/Resources/helper" "$app/Contents/Resources/sstpc"
+          codesign --verify --deep --strict "$app"
+
+      - name: Package DMG
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/make-dmg.sh build/Build/Products/Release/iSstp.app "dist/iSstp-$VERSION.dmg"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          DRAFT: ${{ steps.version.outputs.draft }}
+        run: |
+          files=("dist/iSstp-$VERSION.dmg" "dist/iSstp-$VERSION.dmg.sha256")
+          sha=$(cut -d' ' -f1 "dist/iSstp-$VERSION.dmg.sha256")
+          cat >> release-notes.md <<EOF
+
+          ## Install
+
+          1. Download **iSstp-$VERSION.dmg**, open it and drag **iSstp** onto **Applications**.
+          2. The app is not notarized, so macOS blocks it the first time. Try to open it once,
+             then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+             On macOS 14 and earlier you can instead right-click the app and choose **Open**.
+          3. On first launch iSSTP asks for an administrator password to install its helper.
+
+          Requires macOS 12 or later, Apple Silicon or Intel.
+          SHA-256 of the DMG: \`$sha\`
+          EOF
+
+          if [ "$DRAFT" = true ]; then
+            gh release create "$TAG" "${files[@]}" --draft --target "$GITHUB_SHA" \
+              --title "iSSTP $VERSION (test draft)" --notes-file release-notes.md
+          elif gh release view "$TAG" >/dev/null 2>&1; then
+            # Created in the GitHub UI: attach the files, and fill in notes if empty.
+            gh release upload "$TAG" "${files[@]}" --clobber
+            if [ -z "$(gh release view "$TAG" --json body --jq .body)" ]; then
+              gh release edit "$TAG" --notes-file release-notes.md
+            fi
+          else
+            gh release create "$TAG" "${files[@]}" --verify-tag \
+              --title "iSSTP $VERSION" --notes-file release-notes.md
+          fi

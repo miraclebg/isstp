@@ -22,13 +22,16 @@ Microsoft SSTP VPN servers without installing anything else.
 
 ## Install and use
 
-1. Build the app (see below) or download `iSstp.zip` from the latest CI run, then move
-   `iSstp.app` to `/Applications`. The app is not notarized, so the first time
-   right-click it and choose **Open**.
-2. On first launch iSSTP asks for an administrator password to install its helper and `sstpc`
+1. Download `iSstp-<version>.dmg` from [Releases](https://github.com/miraclebg/isstp/releases),
+   open it and drag **iSstp** onto **Applications**.
+2. The app isn't notarized, so macOS blocks it the first time. Try to open it once, then go to
+   **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. On macOS 14
+   and earlier you can instead right-click the app and choose **Open**. Alternatively, run:
+   `xattr -dr com.apple.quarantine /Applications/iSstp.app`
+3. On first launch iSSTP asks for an administrator password to install its helper and `sstpc`
    into `/Library/PrivilegedHelperTools/iSstp`. It also creates `/etc/ppp/options` if it is missing
    (pppd won't start without it). The app asks again after an update that changes either binary.
-3. Click the menu bar icon → **Open**, add a connection (display name, server, user, password),
+4. Click the menu bar icon → **Open**, add a connection (display name, server, user, password),
    click **Save**, then **Connect**.
 
 ### Certificates
@@ -90,6 +93,25 @@ downloads checksum-pinned sources of sstp-client, OpenSSL and libevent, cross-co
 arm64 and x86_64, and writes a universal `iSstp/sstpc`. The first build takes about two minutes;
 later builds reuse the result. `build.sh clean` removes it.
 
+### DMG
+
+```sh
+scripts/make-dmg.sh build/Build/Products/Release/iSstp.app dist/iSstp-2.0.0.dmg
+```
+
+### Releasing
+
+1. Add a `## [x.y.z] - YYYY-MM-DD` section to [CHANGELOG.md](CHANGELOG.md), and set
+   `MARKETING_VERSION` in the Xcode project to `x.y.z`.
+2. Merge to `master`, then tag and push: `git tag vx.y.z && git push origin vx.y.z`.
+3. The [release workflow](.github/workflows/release.yml) builds the universal app, packages
+   `iSstp-x.y.z.dmg` with a `.sha256` checksum and publishes a GitHub release. The release
+   description is that version's CHANGELOG section. If you already created the release in the
+   GitHub UI, the workflow attaches the files to it instead.
+
+To test the pipeline without publishing anything, run the workflow manually (**Actions →
+release → Run workflow**). It creates a *draft* release that only maintainers can see.
+
 ### Tests
 
 ```sh
@@ -120,32 +142,6 @@ tests/account_test.sh   # account archiving and migration from 1.x
 
 Report issues and send pull requests to [miraclebg/isstp](https://github.com/miraclebg/isstp).
 
-## CHANGELOG
+## Changelog
 
-----
-
-## v2.0 2026.11.29
-- Builds again with current Xcode; requires macOS 12 or later.
-- sstp-client 1.0.20 with OpenSSL 3.5 (was 1.0.15 with OpenSSL 1.1), built reproducibly from
-  pinned sources as a universal binary.
-- Security: the setuid helper accepted arbitrary shell commands (any local user could get root)
-  and overflowed a fixed buffer. It now validates all input, never uses a shell, only runs a
-  trusted `sstpc` and only allows safe pppd options. It is installed outside the app bundle.
-- Passwords move from user defaults (plain text) to the Keychain on first launch.
-- Server certificates are verified against the macOS root store; new connections verify by default.
-- Only administrators can connect (the helper is `root:admin` 4750).
-- Creates `/etc/ppp/options` when missing, so pppd starts on a clean system.
-- Better status: detects any `ppp*` interface and shows helper and sstpc errors.
-- GitHub Actions build with tests and a downloadable universal app.
-
-## v1.4 2021.08.27
-new: Add M1 silicon support.
-
-## v1.3 2016.10.04
-new: Add Sierra support
-
-## v1.1 2015.08.15
-new feature: custom sstpc option support
-
-## v1.0 2015.08.12
-fixed: add refuse-eap support
+See [CHANGELOG.md](CHANGELOG.md).
